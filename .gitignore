@@ -1,0 +1,27 @@
+# Operating-system files
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+
+# Python caches and environments (for the future code release)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Data, checkpoints, and experiment outputs
+data/
+datasets/
+checkpoints/
+outputs/
+wandb/
+*.ckpt
+*.pth
+*.pt
+
+# Secrets
+.env
+.env.*
