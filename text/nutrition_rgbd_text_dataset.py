@@ -152,9 +152,6 @@ class NutritionRGBDText(Dataset):
             rgb = self.transform(rgb)
             rgbd = self.transform(rgbd)
 
-        # Preserve the sample layout expected by the training loop.
-        points_tensor = torch.zeros((1, 6), dtype=torch.float32)
-
         dish_id = self.dish_ids[index]
         text = self.dish_to_text.get(dish_id, "")
         depth_raw = self._load_depth_raw(dish_id)
@@ -168,7 +165,6 @@ class NutritionRGBDText(Dataset):
             self.carb[index],
             self.protein[index],
             rgbd,
-            points_tensor,
             rgb_dino,
             text,
             depth_raw,

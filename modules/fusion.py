@@ -46,21 +46,6 @@ class GatedFusion(nn.Module):
         return gate * x1 + (1 - gate) * x2
 
 
-class TransformerEncoder(nn.Module):
-    def __init__(self, dim, num_layers=2, num_heads=4):
-        super(TransformerEncoder, self).__init__()
-        self.encoder_layer = nn.TransformerEncoderLayer(d_model=dim, nhead=num_heads, batch_first=True)
-        self.transformer = nn.TransformerEncoder(self.encoder_layer, num_layers=num_layers)
-
-    def forward(self, x):
-        b, c, h, w = x.size()
-        x = x.view(b, c, -1).permute(0, 2, 1)
-        x = self.transformer(x)
-        x = x.permute(0, 2, 1).view(b, c, h, w)
-        return x
-
-
-
 class NutritionRegressionHead(nn.Module):
     def __init__(self, dropout=0.1):
         super().__init__()
@@ -82,17 +67,21 @@ class NutritionRegressionHead(nn.Module):
         self.rgb_fusion = nn.Conv2d(512, 512, kernel_size=3, stride=1, padding=1)
         self.semantic_fusion = nn.Conv2d(512, 512, kernel_size=3, stride=1, padding=1)
 
-        # 注意力 & Transformer
         self.attention = AttentionFusion(1024)
-        self.transformer_encoder = TransformerEncoder(dim=1024)
 
         # 输出层
         self.global_pool = nn.AdaptiveAvgPool2d(1)
 
-        self.batchnorm1d = nn.BatchNorm1d(1024)
-
         self.dropout = nn.Dropout(dropout)
         self.fc = nn.Linear(1024, 1)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Older checkpoints include two layers that were never used by forward.
+        legacy_prefixes = (prefix + "transformer_encoder.", prefix + "batchnorm1d.")
+        for key in tuple(state_dict):
+            if key.startswith(legacy_prefixes):
+                del state_dict[key]
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, x1, x2, x3, x4):
         # 处理特征

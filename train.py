@@ -10,7 +10,6 @@ import argparse
 from utils.training_log import add_logging_arguments, format_epoch_summary
 
 parser = argparse.ArgumentParser(description="Train MGIR-Net for food nutrition estimation")
-parser.add_argument('--dataset', choices=["nutrition_rgbd"], default='nutrition_rgbd')
 parser.add_argument('--b', type=int, default=2, help='batch size')
 parser.add_argument('--log', '-log', type=str, default='./logs', help='root directory for experiment outputs')
 parser.add_argument('--exp_name', type=str, default=None, help='experiment name (default: timestamp)')
@@ -35,13 +34,8 @@ parser.add_argument('--reliability_tau', type=float, default=1.0, help='softmax 
 parser.add_argument('--reliability_hidden_dim', type=int, default=512, help='hidden dim for ingredient reliability scorer')
 parser.add_argument('--reliability_dropout', type=float, default=0.1, help='dropout for ingredient reliability scorer')
 parser.add_argument('--reasoning_slot_dim', type=int, default=512, help='slot dim for visible/hidden reasoning branch')
-parser.add_argument('--num_visible_slots', type=int, default=8, help='number of visible slots')
-parser.add_argument('--num_hidden_slots', type=int, default=4, help='number of hidden slots')
-parser.add_argument('--reasoning_num_heads', type=int, default=8, help='number of heads in visible slot attention')
 parser.add_argument('--reasoning_hidden_dim', type=int, default=512, help='hidden dim in reasoning branch MLPs')
 parser.add_argument('--reasoning_dropout', type=float, default=0.1, help='dropout in visible/hidden reasoning branch')
-parser.add_argument('--lambda_slot_div', type=float, default=1e-3, help='weight of intra-group slot diversity regularization')
-parser.add_argument('--lambda_slot_inter', type=float, default=1e-3, help='weight of visible-hidden slot separation regularization')
 parser.add_argument('--lambda_delta_reg', type=float, default=1e-4, help='weight of residual correction L2 regularization')
 parser.add_argument('--depth_subdir', type=str, default='realsense_overhead', help='folder under imagery that contains dish_xxx/depth_raw.png')
 parser.add_argument('--depth_raw_name', type=str, default='depth_raw.png', help='depth raw filename')
@@ -248,9 +242,6 @@ reasoning_branch = VisibleHiddenCorrectionBranch(
     text_dim=512,
     img_dim=1536,
     slot_dim=args.reasoning_slot_dim,
-    num_visible_slots=args.num_visible_slots,
-    num_hidden_slots=args.num_hidden_slots,
-    num_heads=args.reasoning_num_heads,
     hidden_dim=args.reasoning_hidden_dim,
     dropout=args.reasoning_dropout,
 )
@@ -343,12 +334,8 @@ log(
 log(
     f"[CONFIG] visible_hidden_branch=ON | "
     f"slot_dim={args.reasoning_slot_dim} | "
-    f"visible_slots={args.num_visible_slots} | "
-    f"hidden_slots={args.num_hidden_slots} | "
     f"reasoning_hidden_dim={args.reasoning_hidden_dim} | "
     f"reasoning_dropout={args.reasoning_dropout} | "
-    f"lambda_slot_div={args.lambda_slot_div} | "
-    f"lambda_slot_inter={args.lambda_slot_inter} | "
     f"lambda_delta_reg={args.lambda_delta_reg}"
 )
 
@@ -417,11 +404,10 @@ def _task_uncertainty_loss(
     target: torch.Tensor,
     eta_t: torch.Tensor,
     lambda_p: float,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> torch.Tensor:
     nll_t = _gaussian_nll(mu, sigma, target)
     pmae_t = _batch_pmae(mu, target)
-    loss_t = torch.exp(-eta_t) * (nll_t + float(lambda_p) * pmae_t) + eta_t
-    return loss_t, nll_t, pmae_t
+    return torch.exp(-eta_t) * (nll_t + float(lambda_p) * pmae_t) + eta_t
 
 def _to_unit_map(feat: torch.Tensor) -> torch.Tensor:
     m = feat.detach().float().abs().mean(dim=0, keepdim=True).unsqueeze(0)  # [1,1,H,W]
@@ -485,9 +471,9 @@ def save_epoch_ca_visualization(epoch: int) -> None:
     with torch.no_grad():
         inputs = x[0].to(device)
         inputs_rgbd = x[7].to(device)
-        rgd_dino = x[9].to(device)
-        ingredient_texts = x[10]
-        depth_raw = x[11].to(device)
+        rgd_dino = x[8].to(device)
+        ingredient_texts = x[9]
+        depth_raw = x[10].to(device)
 
         rgb_feats = backbone(inputs)
         rgbd_feats = backbone2(inputs_rgbd)
@@ -550,25 +536,9 @@ def train(epoch):
     carb_head.train()
     protein_head.train()
 
-    train_loss = 0
-    calories_loss = 0
-    mass_loss = 0
-    fat_loss = 0
-    carb_loss = 0
-    protein_loss = 0
-    calories_nll = 0
-    mass_nll = 0
-    fat_nll = 0
-    carb_nll = 0
-    protein_nll = 0
     reliability_mean = 0.0
-    text_score_mean = 0.0
-    visual_score_mean = 0.0
-    task_rel_mean = 0.0
     branch_gate_mean = 0.0
     branch_delta_mean = 0.0
-    branch_slot_div_mean = 0.0
-    branch_slot_inter_mean = 0.0
 
     calories_ae = 0
     mass_ae = 0
@@ -614,9 +584,9 @@ def train(epoch):
         total_carb = x[5].to(device).float()
         total_protein = x[6].to(device).float()
         inputs_rgbd = x[7].to(device)
-        rgd_dino = x[9].to(device)
-        ingredient_texts = x[10]  # list of ingredient strings
-        depth_raw = x[11].to(device)
+        rgd_dino = x[8].to(device)
+        ingredient_texts = x[9]  # list of ingredient strings
+        depth_raw = x[10].to(device)
 
         optimizer.zero_grad()
 
@@ -633,11 +603,10 @@ def train(epoch):
         # Encode ingredients and apply reliability-aware cross-attention.
         ingredient_vecs, ingredient_pad_mask = text_encoder(ingredient_texts)
         visual_context = o4.flatten(2).mean(dim=-1)
-        reliability_logits, reliability_parts = reliability_scorer(
+        reliability_logits = reliability_scorer(
             ingredient_vecs,
             pad_mask=ingredient_pad_mask,
             visual_context=visual_context,
-            return_components=True,
         )
         o1, o2, o3, o4 = text_ca(
             o1, o2, o3, o4, ingredient_vecs, ingredient_pad_mask, reliability_logits
@@ -663,10 +632,8 @@ def train(epoch):
             continue
 
         loss_terms = [None] * 5
-        nll_terms = [None] * 5
-        pmae_terms = [None] * 5
         for i in range(5):
-            loss_terms[i], nll_terms[i], pmae_terms[i] = _task_uncertainty_loss(
+            loss_terms[i] = _task_uncertainty_loss(
                 mu=mus[i],
                 sigma=sigmas[i],
                 target=targets[i],
@@ -676,8 +643,6 @@ def train(epoch):
 
         loss_total = (
             sum(loss_terms)
-            + float(args.lambda_slot_div) * branch_aux["slot_diversity_loss"]
-            + float(args.lambda_slot_inter) * branch_aux["slot_inter_loss"]
             + float(args.lambda_delta_reg) * branch_aux["delta_l2_loss"]
         )
         if not torch.isfinite(loss_total).all().item():
@@ -747,30 +712,11 @@ def train(epoch):
             raise RuntimeError(f"Non-finite log_eta detected after optimizer.step at epoch={epoch+1}, batch={batch_idx+1}")
         valid_batches += 1
 
-        train_loss += loss_total.item()
-        calories_loss += pmae_terms[0].item()
-        mass_loss += pmae_terms[1].item()
-        fat_loss += pmae_terms[2].item()
-        carb_loss += pmae_terms[3].item()
-        protein_loss += pmae_terms[4].item()
-        calories_nll += nll_terms[0].item()
-        mass_nll += nll_terms[1].item()
-        fat_nll += nll_terms[2].item()
-        carb_nll += nll_terms[3].item()
-        protein_nll += nll_terms[4].item()
-        _valid = ~ingredient_pad_mask  # [B, N]
-        _valid_f = _valid.to(reliability_logits.dtype)
-        _valid_count = _valid_f.sum().clamp(min=1.0)
-        reliability_mean += (reliability_logits.detach().sigmoid() * _valid_f).sum().item() / _valid_count.item()
-        text_score_mean += (reliability_parts["text_score"].detach() * _valid_f).sum().item() / _valid_count.item()
-        visual_score_mean += (reliability_parts["visual_score"].detach() * _valid_f).sum().item() / _valid_count.item()
-        _task_valid = _valid_f.unsqueeze(-1)  # [B, N, 1]
-        _task_count = _task_valid.sum().clamp(min=1.0)
-        task_rel_mean += (reliability_parts["task_relevance"].detach() * _task_valid).sum().item() / _task_count.item()
-        branch_gate_mean += branch_aux["gate_mean"].detach().item()
-        branch_delta_mean += branch_aux["delta_abs_mean"].detach().item()
-        branch_slot_div_mean += branch_aux["slot_diversity_loss"].detach().item()
-        branch_slot_inter_mean += branch_aux["slot_inter_loss"].detach().item()
+        if args.verbose_metrics:
+            valid = (~ingredient_pad_mask).to(reliability_logits.dtype)
+            reliability_mean += ((reliability_logits.detach().sigmoid() * valid).sum() / valid.sum().clamp_min(1)).item()
+            branch_gate_mean += branch_aux["gate_mean"].detach().item()
+            branch_delta_mean += branch_aux["delta_abs_mean"].detach().item()
 
         calories_ae += F.l1_loss(mus[0], total_calories.view(-1), reduction='sum').item()
         mass_ae += F.l1_loss(mus[1], total_mass.view(-1), reduction='sum').item()
@@ -784,10 +730,11 @@ def train(epoch):
         carb_sum += total_carb.sum().item()
         protein_sum += total_protein.sum().item()
 
-        epoch_iterator.set_postfix({
-            'loss': f'{loss_total.item():.4f}',
-            'sigma': f'{torch.cat(sigmas, dim=0).mean().item():.3f}',
-        })
+        if args.show_progress:
+            epoch_iterator.set_postfix({
+                'loss': f'{loss_total.item():.4f}',
+                'sigma': f'{torch.cat(sigmas, dim=0).mean().item():.3f}',
+            })
 
     num_batches = valid_batches if valid_batches > 0 else 1
     eps = 1e-8
@@ -820,27 +767,10 @@ def train(epoch):
         )
 
     return {
-        'train_loss': train_loss / num_batches,
-        'calories_loss': calories_loss / num_batches,
-        'mass_loss': mass_loss / num_batches,
-        'fat_loss': fat_loss / num_batches,
-        'carb_loss': carb_loss / num_batches,
-        'protein_loss': protein_loss / num_batches,
-        'calories_nll': calories_nll / num_batches,
-        'mass_nll': mass_nll / num_batches,
-        'fat_nll': fat_nll / num_batches,
-        'carb_nll': carb_nll / num_batches,
-        'protein_nll': protein_nll / num_batches,
         'pmae_total': pmae_total,
         'reliability_mean': reliability_mean / num_batches,
-        'text_score_mean': text_score_mean / num_batches,
-        'visual_score_mean': visual_score_mean / num_batches,
-        'task_rel_mean': task_rel_mean / num_batches,
         'branch_gate_mean': branch_gate_mean / num_batches,
         'branch_delta_mean': branch_delta_mean / num_batches,
-        'branch_slot_div_mean': branch_slot_div_mean / num_batches,
-        'branch_slot_inter_mean': branch_slot_inter_mean / num_batches,
-        'eta': log_eta.detach().cpu().tolist(),
     }
 
 def test(epoch):
@@ -880,7 +810,6 @@ def test(epoch):
         leave=False,
         disable=not args.show_progress,
     )
-    test_loss = 0
     valid_eval_batches = 0
     collect_topk = bool(
         args.topk_test_every
@@ -890,13 +819,8 @@ def test(epoch):
     worst_rows = []
     sigma_avg_acc = 0.0
     reliability_mean = 0.0
-    text_score_mean = 0.0
-    visual_score_mean = 0.0
-    task_rel_mean = 0.0
     branch_gate_mean = 0.0
     branch_delta_mean = 0.0
-    branch_slot_div_mean = 0.0
-    branch_slot_inter_mean = 0.0
     with torch.no_grad():
         for batch_idx, x in enumerate(epoch_iterator):
             inputs = x[0].to(device)
@@ -907,9 +831,9 @@ def test(epoch):
             total_carb = x[5].to(device).float()
             total_protein = x[6].to(device).float()
             inputs_rgbd = x[7].to(device)
-            rgd_dino = x[9].to(device)
-            ingredient_texts = x[10]
-            depth_raw = x[11].to(device)
+            rgd_dino = x[8].to(device)
+            ingredient_texts = x[9]
+            depth_raw = x[10].to(device)
 
             rgb_feats = backbone(inputs)
             rgbd_feats = backbone2(inputs_rgbd)
@@ -920,11 +844,10 @@ def test(epoch):
             o1, o2, o3, o4 = net_cat([r1, r2, r3, r4], [d1, d2, d3, d4], clip, dino_feature, depth_raw=depth_raw)
             ingredient_vecs, ingredient_pad_mask = text_encoder(ingredient_texts)
             visual_context = o4.flatten(2).mean(dim=-1)
-            reliability_logits, reliability_parts = reliability_scorer(
+            reliability_logits = reliability_scorer(
                 ingredient_vecs,
                 pad_mask=ingredient_pad_mask,
                 visual_context=visual_context,
-                return_components=True,
             )
             o1, o2, o3, o4 = text_ca(
                 o1, o2, o3, o4, ingredient_vecs, ingredient_pad_mask, reliability_logits
@@ -950,38 +873,26 @@ def test(epoch):
                 continue
             loss_terms = [None] * 5
             for i in range(5):
-                loss_terms[i], _, _ = _task_uncertainty_loss(
+                loss_terms[i] = _task_uncertainty_loss(
                     mu=mus[i],
                     sigma=sigmas[i],
                     target=targets[i],
                     eta_t=log_eta[i],
                     lambda_p=args.lambda_p,
                 )
-            sigma_bar = torch.cat(sigmas, dim=0).mean()
             batch_test_loss = (
                 sum(loss_terms)
-                + float(args.lambda_slot_div) * branch_aux["slot_diversity_loss"]
-                + float(args.lambda_slot_inter) * branch_aux["slot_inter_loss"]
                 + float(args.lambda_delta_reg) * branch_aux["delta_l2_loss"]
             )
             if not torch.isfinite(batch_test_loss).all().item():
                 log(f"[WARN][test] non-finite loss at epoch={epoch+1}, batch={batch_idx+1}, dish={dish_ids}")
                 continue
-            test_loss += batch_test_loss.item()
-            sigma_avg_acc += sigma_bar.item()
-            _valid = ~ingredient_pad_mask  # [B, N]
-            _valid_f = _valid.to(reliability_logits.dtype)
-            _valid_count = _valid_f.sum().clamp(min=1.0)
-            reliability_mean += (reliability_logits.sigmoid() * _valid_f).sum().item() / _valid_count.item()
-            text_score_mean += (reliability_parts["text_score"].detach() * _valid_f).sum().item() / _valid_count.item()
-            visual_score_mean += (reliability_parts["visual_score"].detach() * _valid_f).sum().item() / _valid_count.item()
-            _task_valid = _valid_f.unsqueeze(-1)  # [B, N, 1]
-            _task_count = _task_valid.sum().clamp(min=1.0)
-            task_rel_mean += (reliability_parts["task_relevance"].detach() * _task_valid).sum().item() / _task_count.item()
-            branch_gate_mean += branch_aux["gate_mean"].detach().item()
-            branch_delta_mean += branch_aux["delta_abs_mean"].detach().item()
-            branch_slot_div_mean += branch_aux["slot_diversity_loss"].detach().item()
-            branch_slot_inter_mean += branch_aux["slot_inter_loss"].detach().item()
+            if args.verbose_metrics:
+                valid = (~ingredient_pad_mask).to(reliability_logits.dtype)
+                reliability_mean += ((reliability_logits.sigmoid() * valid).sum() / valid.sum().clamp_min(1)).item()
+                sigma_avg_acc += torch.cat(sigmas, dim=0).mean().item()
+                branch_gate_mean += branch_aux["gate_mean"].item()
+                branch_delta_mean += branch_aux["delta_abs_mean"].item()
             valid_eval_batches += 1
 
             if collect_topk:
@@ -1005,7 +916,7 @@ def test(epoch):
             carb_sum += total_carb.sum().item()
             protein_sum += total_protein.sum().item()
 
-            if (batch_idx + 1) % 50 == 0 or batch_idx + 1 == len(testloader):
+            if args.show_progress and ((batch_idx + 1) % 50 == 0 or batch_idx + 1 == len(testloader)):
                 eps = 1e-8
                 calories_pmae_running = calories_ae / (calories_sum + eps)
                 mass_pmae_running = mass_ae / (mass_sum + eps)
@@ -1018,21 +929,17 @@ def test(epoch):
                 epoch_iterator.set_postfix({'pmae': f'{loss_pmae_running * 100:.2f}%'})
 
         eps = 1e-8
-        calories_mae = calories_ae / max(len(testloader.dataset), 1)
         calories_pmae = calories_ae / (calories_sum + eps)
-        mass_mae = mass_ae / max(len(testloader.dataset), 1)
         mass_pmae = mass_ae / (mass_sum + eps)
-        fat_mae = fat_ae / max(len(testloader.dataset), 1)
         fat_pmae = fat_ae / (fat_sum + eps)
-        carb_mae = carb_ae / max(len(testloader.dataset), 1)
         carb_pmae = carb_ae / (carb_sum + eps)
-        protein_mae = protein_ae / max(len(testloader.dataset), 1)
         protein_pmae = protein_ae / (protein_sum + eps)
         loss_pmae = calories_pmae + mass_pmae + fat_pmae + carb_pmae + protein_pmae
         if valid_eval_batches == 0:
             loss_pmae = float("inf")
 
-        epoch_iterator.set_postfix({'pmae': f'{loss_pmae * 100:.2f}%'})
+        if args.show_progress:
+            epoch_iterator.set_postfix({'pmae': f'{loss_pmae * 100:.2f}%'})
 
     if collect_topk:
         eps = 1e-8
@@ -1084,28 +991,18 @@ def test(epoch):
         torch.save(state, os.path.join(exp_dir, "ckpt_best.pth"))
         log(f"Saved: {os.path.join(exp_dir, 'ckpt_best.pth')} | Best PMAE: {best_loss * 100:.2f}%")
 
+    num_batches = max(valid_eval_batches, 1)
     return {
-        'test_loss': test_loss / (valid_eval_batches if valid_eval_batches > 0 else 1),
         'pmae_total': loss_pmae,
         'pmae_calories': calories_pmae,
         'pmae_mass': mass_pmae,
         'pmae_fat': fat_pmae,
         'pmae_carb': carb_pmae,
         'pmae_protein': protein_pmae,
-        'mae_calories': calories_mae,
-        'mae_mass': mass_mae,
-        'mae_fat': fat_mae,
-        'mae_carb': carb_mae,
-        'mae_protein': protein_mae,
-        'sigma_mean': sigma_avg_acc / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'reliability_mean': reliability_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'text_score_mean': text_score_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'visual_score_mean': visual_score_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'task_rel_mean': task_rel_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'branch_gate_mean': branch_gate_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'branch_delta_mean': branch_delta_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'branch_slot_div_mean': branch_slot_div_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
-        'branch_slot_inter_mean': branch_slot_inter_mean / (valid_eval_batches if valid_eval_batches > 0 else 1),
+        'sigma_mean': sigma_avg_acc / num_batches,
+        'reliability_mean': reliability_mean / num_batches,
+        'branch_gate_mean': branch_gate_mean / num_batches,
+        'branch_delta_mean': branch_delta_mean / num_batches,
     }
 
 log(
@@ -1138,7 +1035,7 @@ for epoch in range(args.epochs):
     if args.verbose_metrics:
         log(
             "Diagnostics(train) | "
-            f"eta=[{_fmt_floats(train_metrics['eta'])}] | "
+            f"eta=[{_fmt_floats(log_eta.detach().cpu().tolist())}] | "
             f"reliability={train_metrics['reliability_mean']:.4f} | "
             f"gate={train_metrics['branch_gate_mean']:.4f} | "
             f"delta={train_metrics['branch_delta_mean']:.4f}"
