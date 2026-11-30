@@ -6,7 +6,7 @@ Yiming Han and Anna Zhu · ACM Multimedia 2026
 
 MGIR-Net uses RGB images, depth maps, and ingredient text to estimate calories, mass, fat, carbohydrates, and protein.
 
-The code implements geometry-aware visual fusion, progressive text–image cross-attention, and visible/hidden ingredient reasoning.
+The training code follows the paper's module names: [GeoCA](modules/geoca.py) for RGB–depth fusion, [CGIRM](modules/cgirm.py) for coarse-grained ingredient reasoning, [FGIRM](modules/fgirm.py) for fine-grained ingredient reasoning, and [UANP](modules/uanp.py) for uncertainty-aware nutrition prediction.
 
 ## Results reported in the paper
 

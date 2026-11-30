@@ -64,13 +64,12 @@ from tqdm import tqdm
 from model.clip_resnet import clipresnet101
 from model.convnext import convnext_small
 from model.dino_feature import DINOFeatureExtractor
-from model.georca_fusion import GeoRCA_FusionNet
 from model.nutrition_text_prompt import OpenCLIPIngredient77Encoder, OpenCLIPIngredientPromptEncoder
 from model.swin_transformer import SwinTransformer
-from modules.fusion import NutritionRegressionHead
-from modules.reliability_text_img_ca import IngredientReliabilityMLP
-from modules.reliability_text_img_ca_progressive import FourScaleProgressiveReliabilityTextCA
-from modules.visible_hidden_reasoning_token_evidence import VisibleHiddenCorrectionBranch
+from modules.cgirm import FourScaleProgressiveReliabilityTextCA, IngredientReliabilityMLP
+from modules.fgirm import VisibleHiddenCorrectionBranch
+from modules.geoca import GeoRCA_FusionNet
+from modules.uanp import ParallelGaussianHead, task_uncertainty_loss
 from text.nutrition_rgbd_text_dataset import NutritionRGBDText
 
 device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
@@ -246,22 +245,6 @@ reasoning_branch = VisibleHiddenCorrectionBranch(
     dropout=args.reasoning_dropout,
 )
 
-class ParallelGaussianHead(nn.Module):
-    """Predict the mean and bounded log variance for one target."""
-    def __init__(self, mu_dropout=0.1, sigma_dropout=0.1, log_var_min=-4.0, log_var_max=2.0):
-        super().__init__()
-        self.mu_head = NutritionRegressionHead(dropout=mu_dropout)
-        self.sigma_head = NutritionRegressionHead(dropout=sigma_dropout)
-        self.log_var_min = float(log_var_min)
-        self.log_var_max = float(log_var_max)
-
-    def forward(self, o1, o2, o3, o4):
-        mu = self.mu_head(o1, o2, o3, o4).view(-1)
-        raw_log_var = self.sigma_head(o1, o2, o3, o4).view(-1)
-        log_var = torch.clamp(raw_log_var, min=self.log_var_min, max=self.log_var_max)
-        sigma = torch.exp(0.5 * log_var)
-        return mu, sigma, log_var
-
 # One Gaussian regression head per nutrition target.
 calories_head = ParallelGaussianHead(mu_dropout=0.1, sigma_dropout=0.1, log_var_min=args.log_var_min, log_var_max=args.log_var_max)
 mass_head = ParallelGaussianHead(mu_dropout=0.1, sigma_dropout=0.1, log_var_min=args.log_var_min, log_var_max=args.log_var_max)
@@ -387,27 +370,6 @@ def _all_params_finite(mods) -> bool:
             if not torch.isfinite(p.data).all().item():
                 return False
     return True
-
-def _batch_pmae(mu: torch.Tensor, target: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:
-    ae_sum = (mu - target).abs().sum()
-    denom = target.sum().clamp_min(eps)
-    return ae_sum / denom
-
-def _gaussian_nll(mu: torch.Tensor, sigma: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    # 0.5 * ((y-mu)^2 / sigma^2 + log(sigma^2))
-    var = sigma.pow(2)
-    return 0.5 * (((target - mu).pow(2) / var) + torch.log(var)).mean()
-
-def _task_uncertainty_loss(
-    mu: torch.Tensor,
-    sigma: torch.Tensor,
-    target: torch.Tensor,
-    eta_t: torch.Tensor,
-    lambda_p: float,
-) -> torch.Tensor:
-    nll_t = _gaussian_nll(mu, sigma, target)
-    pmae_t = _batch_pmae(mu, target)
-    return torch.exp(-eta_t) * (nll_t + float(lambda_p) * pmae_t) + eta_t
 
 def _to_unit_map(feat: torch.Tensor) -> torch.Tensor:
     m = feat.detach().float().abs().mean(dim=0, keepdim=True).unsqueeze(0)  # [1,1,H,W]
@@ -633,7 +595,7 @@ def train(epoch):
 
         loss_terms = [None] * 5
         for i in range(5):
-            loss_terms[i] = _task_uncertainty_loss(
+            loss_terms[i] = task_uncertainty_loss(
                 mu=mus[i],
                 sigma=sigmas[i],
                 target=targets[i],
@@ -873,7 +835,7 @@ def test(epoch):
                 continue
             loss_terms = [None] * 5
             for i in range(5):
-                loss_terms[i] = _task_uncertainty_loss(
+                loss_terms[i] = task_uncertainty_loss(
                     mu=mus[i],
                     sigma=sigmas[i],
                     target=targets[i],

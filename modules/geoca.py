@@ -1,3 +1,5 @@
+"""Geometry-Aware Cross-Modal Attention (GeoCA) for RGB-depth fusion."""
+
 from __future__ import annotations
 
 import math
