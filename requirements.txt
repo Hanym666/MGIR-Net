@@ -1,0 +1,9 @@
+torch
+torchvision
+numpy
+Pillow
+opencv-python-headless
+timm
+transformers
+open_clip_torch
+tqdm

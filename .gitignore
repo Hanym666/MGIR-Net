@@ -6,7 +6,7 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Python caches and environments (for the future code release)
+# Python caches and environments
 __pycache__/
 *.py[cod]
 .venv/
@@ -18,6 +18,8 @@ datasets/
 checkpoints/
 outputs/
 wandb/
+logs/
+/dish_ingredients.csv
 *.ckpt
 *.pth
 *.pt
