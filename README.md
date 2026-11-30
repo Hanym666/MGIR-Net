@@ -4,8 +4,6 @@
 
 Yiming Han and Anna Zhu · ACM Multimedia 2026
 
-[Conference programme](https://2026.acmmm.org/site/ACMMM2026_Full_Programme.pdf) · Poster Fa-H16
-
 MGIR-Net uses RGB images, depth maps, and ingredient text to estimate calories, mass, fat, carbohydrates, and protein.
 
 The code implements geometry-aware visual fusion, progressive text–image cross-attention, and visible/hidden ingredient reasoning.
@@ -70,21 +68,13 @@ python train.py \
   --dish_ingredients_csv /path/to/dish_ingredients.csv
 ```
 
-The default epoch summary reports training PMAE, test PMAE, best test PMAE, and test PMAE for each target. The aggregate PMAE is the **sum** of the five target PMAEs. The experiment directory contains `config.json`, `train_log.txt`, and `ckpt_best.pth` when a best checkpoint is saved.
-
-Enable `--show_progress` for per-batch progress or `--verbose_metrics` for additional metrics. CA visualizations, gradient statistics, and worst-sample reports are opt-in via `--save_ca_vis_every`, `--log_grads_every`, and `--topk_test_every`.
-
-Run the CLI and logging tests with `python -B -m unittest discover -s tests -v`.
+Training logs report total PMAE as the sum of the five target PMAEs.
 
 ## Acknowledgments
 
 MGIR-Net builds on the [Nutrition codebase](https://github.com/yudongjian/Nutrition) by Dongjian Yu and colleagues. We thank Dongjian Yu and his co-authors for making their implementation and data manifests available. Their paper, [*Spatial-Aware Multi-Modal Information Fusion for Food Nutrition Estimation*](https://doi.org/10.1145/3746027.3755750), appeared at ACM Multimedia 2025.
 
 We also thank the [Nutrition5k authors](https://github.com/google-research-datasets/Nutrition5k) for providing the dataset and benchmark splits.
-
-## Licensing
-
-The upstream training script includes a copyright notice that refers to Clear BSD. The upstream repository at the revision linked above has no accompanying license file. The original notices are retained in the source, and a repository-wide license has yet to be confirmed.
 
 ## Citation
 
