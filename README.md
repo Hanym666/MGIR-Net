@@ -18,8 +18,6 @@ PMAE (%) on Nutrition5k. Lower is better.
 | IGSMNet | 12.2 | 9.4 | 19.1 | 18.3 | 16.0 | 15.0 |
 | **MGIR-Net** | **11.9** | **8.4** | **16.7** | **15.7** | **13.3** | **13.2** |
 
-The progressive text update in this implementation pools the updated visual feature map. Equation (11) in the paper uses the projected cross-attention increment.
-
 ## Installation
 
 Use Python 3.10 or later with a CUDA-enabled PyTorch environment for training. Install the dependencies in that environment.
